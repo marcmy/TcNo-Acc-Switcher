@@ -52,10 +52,12 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      checks: read
+      actions: read
     if: github.repository == 'marcmy/TcNo-Acc-Switcher'
     runs-on: ubuntu-latest
     environment: upstream-sync
-    timeout-minutes: 20
+    timeout-minutes: 120
 
     steps:
       - name: Check out fork branch
@@ -194,7 +196,7 @@ jobs:
           )
           echo "sha=$candidate" >> "$GITHUB_OUTPUT"
 
-      - name: Open audited sync pull request
+      - name: Automatically merge the audited sync PR after CI
         if: steps.sync.outputs.changed == 'true'
         shell: bash
         env:
@@ -203,33 +205,154 @@ jobs:
           AUDITED_SHA: ${{ steps.audit.outputs.sha }}
         run: |
           set -euo pipefail
-          # Publish only the audited commit; never rewrite a pending review.
           [[ "$AUDITED_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$AUDITED_SHA" ]]
           git merge-base --is-ancestor "$BASE_SHA" "$AUDITED_SHA"
-          remote_base="$(git ls-remote --exit-code origin "refs/heads/$FORK_BRANCH" | cut -f1)"
-          if [[ "$remote_base" != "$BASE_SHA" ]]; then
-            echo "::error::Fork branch advanced during synchronization; retry from the new base."
-            exit 1
-          fi
+          git diff --quiet "$BASE_SHA" "$AUDITED_SHA" -- .github/workflows
+          check_base() {
+            [[ "$(git ls-remote --exit-code origin "refs/heads/$FORK_BRANCH" | cut -f1)" == "$BASE_SHA" ]] || {
+              echo "::error::Fork changed during synchronization; leave the PR for review."
+              return 1
+            }
+          }
+          check_strict_rule() {
+            # GitHub must reject a merge if the base changed after the last check.
+            encoded="$(jq -rn --arg branch "$FORK_BRANCH" '$branch|@uri')"
+            gh api "repos/$GITHUB_REPOSITORY/rules/branches/$encoded" | jq -e '
+              any(.[]; .type == "required_status_checks" and
+                .parameters.strict_required_status_checks_policy == true and
+                any(.parameters.required_status_checks[];
+                  .context == "Audit GitHub Actions" and .integration_id == 15368))' >/dev/null || {
+              echo "::error::Strict required security check is not active; refusing automatic merge."
+              return 1
+            }
+          }
+          check_base
+          check_strict_rule
           for branch in "$REVIEW_BRANCH" upstream-sync; do
             number="$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$FORK_BRANCH" --head "$branch" --state open --json number --jq '.[0].number // empty')"
-            if [[ -n "$number" ]]; then
-              echo "::error::A sync review opened while preparing this candidate."
-              exit 1
-            fi
+            [[ -z "$number" ]] || { echo "::error::Another sync review exists."; exit 1; }
           done
           remote_review="$(git ls-remote origin "refs/heads/$REVIEW_BRANCH" | cut -f1)"
-          if [[ -n "$remote_review" && "$remote_review" != "$AUDITED_SHA" ]]; then
-            echo "::error::Existing sync review branch differs; inspect before retrying."
+          [[ -z "$remote_review" || "$remote_review" == "$AUDITED_SHA" ]] || {
+            echo "::error::Existing review branch differs; leaving it untouched."
             exit 1
-          fi
-          git push origin "$AUDITED_SHA:refs/heads/$REVIEW_BRANCH"
+          }
+          git push --force-with-lease="refs/heads/$REVIEW_BRANCH:$remote_review" origin "$AUDITED_SHA:refs/heads/$REVIEW_BRANCH"
           gh pr create --repo "$GITHUB_REPOSITORY" --base "$FORK_BRANCH" --head "$REVIEW_BRANCH" \
             --title "Sync upstream master" \
-            --body "Audited upstream merge candidate. Wait for applicable CI, then use Create a merge commit (not squash or rebase) to retain upstream ancestry."
-          published="$(gh pr view "$REVIEW_BRANCH" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)"
-          [[ "$published" == "$AUDITED_SHA" ]]
+            --body "Automatic upstream synchronization. The exact candidate must pass security audit and applicable CI before a merge commit is created. If the workflow fails, this PR remains open for inspection."
+          number="$(gh pr view "$REVIEW_BRANCH" --repo "$GITHUB_REPOSITORY" --json number --jq .number)"
+          [[ "$number" =~ ^[0-9]+$ ]]
+          echo "Sync PR: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$number" >> "$GITHUB_STEP_SUMMARY"
+
+          # Determine which path-filtered checks must be present, not merely
+          # whether the checks currently registered happen to be green.
+          expected='["Audit GitHub Actions","Trivy dependency and filesystem scan"]'
+          git diff --name-only -z "$BASE_SHA" "$AUDITED_SHA" > "$RUNNER_TEMP/sync-changes"
+          regression=false
+          android=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              internal/*|go.mod|go.sum|frontend/*|tools/*|other/tools/*) regression=true ;;
+            esac
+            case "$path" in
+              build/android/*) android=true ;;
+            esac
+          done < "$RUNNER_TEMP/sync-changes"
+          if [[ "$regression" == true ]]; then
+            expected="$(jq -c '. + ["Go security regression tests","Frontend route regression tests","Utility input sanitizer regression tests"]' <<< "$expected")"
+          fi
+          if [[ "$android" == true ]]; then
+            expected="$(jq -c '. + ["android-shell"]' <<< "$expected")"
+          fi
+
+          get_pr() {
+            gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json state,isDraft,headRefOid,baseRefOid,headRefName,baseRefName,mergeStateStatus,statusCheckRollup
+          }
+          check_identity() {
+            jq -e --arg head "$AUDITED_SHA" --arg base "$BASE_SHA" --arg branch "$REVIEW_BRANCH" --arg target "$FORK_BRANCH" '
+              .state == "OPEN" and .isDraft == false and
+              .headRefOid == $head and .baseRefOid == $base and
+              .headRefName == $branch and .baseRefName == $target' <<< "$1" >/dev/null
+          }
+          # Allow time for GitHub to register path-filtered and managed CI.
+          sleep 60
+          stable=0
+          previous=""
+          ready=false
+          for ((i=0; i<600; i++)); do
+            pr="$(get_pr)"
+            check_identity "$pr" || { echo "::error::Sync PR identity changed."; exit 1; }
+            check_base
+            checks="$(jq -c '.statusCheckRollup' <<< "$pr")"
+            if jq -e 'any(.[]; (.status == "COMPLETED" and (.conclusion|IN("SUCCESS","SKIPPED","NEUTRAL")|not)) or (.state|IN("ERROR","FAILURE")))' <<< "$checks" >/dev/null; then
+              echo "::error::Sync CI failed; leaving the PR open."
+              exit 1
+            fi
+            if jq -e --argjson expected "$expected" '
+              . as $checks |
+              all($expected[]; . as $name |
+                any($checks[]; .name == $name and .status == "COMPLETED" and .conclusion == "SUCCESS")) and
+              all($checks[]; (.status == "COMPLETED" and (.conclusion|IN("SUCCESS","SKIPPED","NEUTRAL"))) or .state == "SUCCESS")' <<< "$checks" >/dev/null &&
+              [[ "$(jq -r .mergeStateStatus <<< "$pr")" == CLEAN ]]; then
+              if [[ "$checks" == "$previous" ]]; then ((stable+=1)); else stable=1; fi
+              if [[ "$stable" -ge 3 ]]; then ready=true; break; fi
+            else
+              stable=0
+            fi
+            previous="$checks"
+            sleep 10
+          done
+          [[ "$ready" == true ]] || { echo "::error::Sync CI did not become ready; PR left open."; exit 1; }
+
+          # Verify the actual audit job, its action step, and the GitHub Actions
+          # integration, not a user-supplied commit status with the same name.
+          link="$(jq -er '[.[]|select(.name == "Audit GitHub Actions" and .status == "COMPLETED" and .conclusion == "SUCCESS")]|select(length==1)|.[0].detailsUrl' <<< "$checks")"
+          [[ "$link" =~ /actions/runs/([0-9]+)/job/([0-9]+)$ ]]
+          run_id="${BASH_REMATCH[1]}"
+          job_id="${BASH_REMATCH[2]}"
+          workflow_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/supply-chain-audit.yml" --jq .id)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" | jq -e --arg sha "$AUDITED_SHA" --arg branch "$REVIEW_BRANCH" --argjson workflow "$workflow_id" '
+            .head_sha == $sha and .head_branch == $branch and .event == "pull_request" and
+            .workflow_id == $workflow and .status == "completed" and .conclusion == "success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job_id" | jq -e --arg sha "$AUDITED_SHA" '
+            .head_sha == $sha and .name == "Audit GitHub Actions" and .conclusion == "success" and
+            any(.steps[]; .name == "Annotate workflow security findings" and .conclusion == "success")' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/check-runs/$job_id" | jq -e --arg sha "$AUDITED_SHA" '
+            .head_sha == $sha and .name == "Audit GitHub Actions" and .app.id == 15368 and .conclusion == "success"' >/dev/null
+
+          # Check the final snapshot immediately before merging; GitHub's strict
+          # rule and expected head SHA protect the two refs at merge time.
+          check_base
+          check_strict_rule
+          final="$(get_pr)"
+          check_identity "$final"
+          [[ "$(jq -r .mergeStateStatus <<< "$final")" == CLEAN ]]
+          [[ "$(jq -c .statusCheckRollup <<< "$final")" == "$checks" ]]
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$number/merge" \
+            -f sha="$AUDITED_SHA" -f merge_method=merge | jq -e '.merged == true' >/dev/null
+          merged="$(gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json state,mergeCommit --jq 'select(.state=="MERGED")|.mergeCommit.oid')"
+          [[ "$merged" =~ ^[0-9a-f]{40}$ ]]
+          tree="$(git rev-parse "$AUDITED_SHA^{tree}")"
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/$merged" | jq -e --arg head "$AUDITED_SHA" --arg base "$BASE_SHA" --arg tree "$tree" '
+            .tree.sha == $tree and (.parents|length)==2 and .parents[0].sha == $base and .parents[1].sha == $head' >/dev/null
+          echo "Automatically merged sync PR #$number ($merged)." >> "$GITHUB_STEP_SUMMARY"
+          # GitHub may delete the branch concurrently with our cleanup.
+          # A failed deletion is harmless only if the ref is now absent.
+          remote_review="$(git ls-remote origin "refs/heads/$REVIEW_BRANCH" | cut -f1)"
+          if [[ "$remote_review" == "$AUDITED_SHA" ]]; then
+            if ! git push --force-with-lease="refs/heads/$REVIEW_BRANCH:$AUDITED_SHA" origin ":refs/heads/$REVIEW_BRANCH"; then
+              remote_review="$(git ls-remote origin "refs/heads/$REVIEW_BRANCH" | cut -f1)"
+              [[ -z "$remote_review" ]] || {
+                echo "::error::Sync merged, but review branch cleanup failed; inspect the remaining ref."
+                exit 1
+              }
+            fi
+          elif [[ -n "$remote_review" ]]; then
+            echo "::error::Sync merged, but review branch changed; leaving it untouched."
+            exit 1
+          fi
 
       - name: Open conflict pull request
         if: steps.sync.outputs.conflict == 'true'
