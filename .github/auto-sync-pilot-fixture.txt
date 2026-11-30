@@ -1,0 +1,1 @@
+Temporary protected-branch validation. Never merge into master.
