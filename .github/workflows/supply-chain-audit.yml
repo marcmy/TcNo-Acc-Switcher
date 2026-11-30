@@ -56,7 +56,7 @@ jobs:
       - name: Annotate workflow security findings
         uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
         with:
-          version: v1.33.1
+          version: v1.31.1
           min-severity: medium
           min-confidence: high
           advanced-security: false
@@ -78,6 +78,6 @@ jobs:
       - name: Upload zizmor findings to GitHub Security
         uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
         with:
-          version: v1.33.1
+          version: v1.31.1
           min-severity: medium
           min-confidence: high
