@@ -5,9 +5,7 @@ on:
     - cron: "17 */6 * * *"
   workflow_dispatch:
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 concurrency:
   group: sync-upstream
@@ -50,6 +48,9 @@ jobs:
           fi
 
   sync:
+    permissions:
+      contents: write
+      pull-requests: write
     if: github.repository == 'marcmy/TcNo-Acc-Switcher'
     runs-on: ubuntu-latest
     environment: upstream-sync
