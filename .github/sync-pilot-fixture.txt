@@ -1,0 +1,1 @@
+Temporary synchronization pilot fixture. Never merge into master.
