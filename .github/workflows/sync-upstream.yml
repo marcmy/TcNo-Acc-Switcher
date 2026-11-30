@@ -338,11 +338,20 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/git/commits/$merged" | jq -e --arg head "$AUDITED_SHA" --arg base "$BASE_SHA" --arg tree "$tree" '
             .tree.sha == $tree and (.parents|length)==2 and .parents[0].sha == $base and .parents[1].sha == $head' >/dev/null
           echo "Automatically merged sync PR #$number ($merged)." >> "$GITHUB_STEP_SUMMARY"
-          # GitHub normally deletes the review branch. If it did not, delete
-          # only our exact merged ref, never a concurrently updated branch.
+          # GitHub may delete the branch concurrently with our cleanup.
+          # A failed deletion is harmless only if the ref is now absent.
           remote_review="$(git ls-remote origin "refs/heads/$REVIEW_BRANCH" | cut -f1)"
           if [[ "$remote_review" == "$AUDITED_SHA" ]]; then
-            git push --force-with-lease="refs/heads/$REVIEW_BRANCH:$AUDITED_SHA" origin ":refs/heads/$REVIEW_BRANCH"
+            if ! git push --force-with-lease="refs/heads/$REVIEW_BRANCH:$AUDITED_SHA" origin ":refs/heads/$REVIEW_BRANCH"; then
+              remote_review="$(git ls-remote origin "refs/heads/$REVIEW_BRANCH" | cut -f1)"
+              [[ -z "$remote_review" ]] || {
+                echo "::error::Sync merged, but review branch cleanup failed; inspect the remaining ref."
+                exit 1
+              }
+            fi
+          elif [[ -n "$remote_review" ]]; then
+            echo "::error::Sync merged, but review branch changed; leaving it untouched."
+            exit 1
           fi
 
       - name: Open conflict pull request
