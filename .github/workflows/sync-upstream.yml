@@ -52,12 +52,12 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      actions: write
       checks: read
+      actions: read
     if: github.repository == 'marcmy/TcNo-Acc-Switcher'
     runs-on: ubuntu-latest
     environment: upstream-sync
-    timeout-minutes: 30
+    timeout-minutes: 120
 
     steps:
       - name: Check out fork branch
@@ -65,7 +65,7 @@ jobs:
         with:
           ref: ${{ env.FORK_BRANCH }}
           fetch-depth: 0
-          # Preserve the existing PAT for conflict PRs and production push events.
+          # Require the existing environment credential so PR events trigger CI.
           token: ${{ secrets.SYNC_TOKEN }}
 
       - name: Check for outstanding sync reviews
@@ -76,7 +76,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "$GH_TOKEN" ]]; then
-            echo "::error::SYNC_TOKEN is required for synchronization."
+            echo "::error::SYNC_TOKEN is required for PR-triggered validation."
             exit 1
           fi
           for branch in "$REVIEW_BRANCH" upstream-sync; do
@@ -196,11 +196,11 @@ jobs:
           )
           echo "sha=$candidate" >> "$GITHUB_OUTPUT"
 
-      - name: Validate exact candidate and advance fork automatically
+      - name: Automatically merge the audited sync PR after CI
         if: steps.sync.outputs.changed == 'true'
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
           BASE_SHA: ${{ steps.sync.outputs.base_sha }}
           AUDITED_SHA: ${{ steps.audit.outputs.sha }}
         run: |
@@ -208,98 +208,142 @@ jobs:
           [[ "$AUDITED_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$AUDITED_SHA" ]]
           git merge-base --is-ancestor "$BASE_SHA" "$AUDITED_SHA"
-          # The dispatched workflow must be the reviewed, unchanged fork copy.
           git diff --quiet "$BASE_SHA" "$AUDITED_SHA" -- .github/workflows
           check_base() {
-            local remote_base
-            remote_base="$(git ls-remote --exit-code origin "refs/heads/$FORK_BRANCH" | cut -f1)"
-            [[ "$remote_base" == "$BASE_SHA" ]] || {
-              echo "::error::Fork advanced during validation; retry from the new base."
+            [[ "$(git ls-remote --exit-code origin "refs/heads/$FORK_BRANCH" | cut -f1)" == "$BASE_SHA" ]] || {
+              echo "::error::Fork changed during synchronization; leave the PR for review."
               return 1
             }
           }
-          check_reviews() {
-            local branch number
-            for branch in "$REVIEW_BRANCH" upstream-sync; do
-              number="$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$FORK_BRANCH" --head "$branch" --state open --json number --jq '.[0].number // empty')"
-              [[ -z "$number" ]] || {
-                echo "::error::Sync review #$number opened during validation."
-                return 1
-              }
-            done
+          check_strict_rule() {
+            # GitHub must reject a merge if the base changed after the last check.
+            encoded="$(jq -rn --arg branch "$FORK_BRANCH" '$branch|@uri')"
+            gh api "repos/$GITHUB_REPOSITORY/rules/branches/$encoded" | jq -e '
+              any(.[]; .type == "required_status_checks" and
+                .parameters.strict_required_status_checks_policy == true and
+                any(.parameters.required_status_checks[];
+                  .context == "Audit GitHub Actions" and .integration_id == 15368))' >/dev/null || {
+              echo "::error::Strict required security check is not active; refusing automatic merge."
+              return 1
+            }
           }
           check_base
-          check_reviews
-          validation="sync/validate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          [[ "$validation" =~ ^sync/validate-[0-9]+-[0-9]+$ ]]
-          # Create only a fresh ref. No existing validation or review is overwritten.
-          git push --force-with-lease="refs/heads/$validation:" origin "$AUDITED_SHA:refs/heads/$validation"
-          [[ "$(git ls-remote --exit-code origin "refs/heads/$validation" | cut -f1)" == "$AUDITED_SHA" ]]
-          echo "Validation branch: $validation" >> "$GITHUB_STEP_SUMMARY"
-          echo "Candidate: $AUDITED_SHA" >> "$GITHUB_STEP_SUMMARY"
-          gh workflow run supply-chain-audit.yml --repo "$GITHUB_REPOSITORY" --ref "$validation"
+          check_strict_rule
+          for branch in "$REVIEW_BRANCH" upstream-sync; do
+            number="$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$FORK_BRANCH" --head "$branch" --state open --json number --jq '.[0].number // empty')"
+            [[ -z "$number" ]] || { echo "::error::Another sync review exists."; exit 1; }
+          done
+          remote_review="$(git ls-remote origin "refs/heads/$REVIEW_BRANCH" | cut -f1)"
+          [[ -z "$remote_review" || "$remote_review" == "$AUDITED_SHA" ]] || {
+            echo "::error::Existing review branch differs; leaving it untouched."
+            exit 1
+          }
+          git push --force-with-lease="refs/heads/$REVIEW_BRANCH:$remote_review" origin "$AUDITED_SHA:refs/heads/$REVIEW_BRANCH"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base "$FORK_BRANCH" --head "$REVIEW_BRANCH" \
+            --title "Sync upstream master" \
+            --body "Automatic upstream synchronization. The exact candidate must pass security audit and applicable CI before a merge commit is created. If the workflow fails, this PR remains open for inspection."
+          number="$(gh pr view "$REVIEW_BRANCH" --repo "$GITHUB_REPOSITORY" --json number --jq .number)"
+          [[ "$number" =~ ^[0-9]+$ ]]
+          echo "Sync PR: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$number" >> "$GITHUB_STEP_SUMMARY"
 
-          # Locate only the uniquely named dispatch for this exact candidate.
-          run_id=""
-          for ((i=0; i<120; i++)); do
-            runs="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/supply-chain-audit.yml/runs" \
-              -f event=workflow_dispatch -f branch="$validation" -f head_sha="$AUDITED_SHA" -f per_page=100)"
-            count="$(jq -r '.total_count' <<< "$runs")"
-            if [[ "$count" == 1 ]]; then
-              run_id="$(jq -er --arg sha "$AUDITED_SHA" --arg branch "$validation" \
-                '.workflow_runs[] | select(.head_sha == $sha and .head_branch == $branch and .event == "workflow_dispatch") | .id' <<< "$runs")"
-              break
-            elif [[ "$count" != 0 ]]; then
-              echo "::error::Ambiguous validation dispatch."
+          # Determine which path-filtered checks must be present, not merely
+          # whether the checks currently registered happen to be green.
+          expected='["Audit GitHub Actions","Trivy dependency and filesystem scan"]'
+          git diff --name-only -z "$BASE_SHA" "$AUDITED_SHA" > "$RUNNER_TEMP/sync-changes"
+          regression=false
+          android=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              internal/*|go.mod|go.sum|frontend/*|tools/*|other/tools/*) regression=true ;;
+            esac
+            case "$path" in
+              build/android/*) android=true ;;
+            esac
+          done < "$RUNNER_TEMP/sync-changes"
+          if [[ "$regression" == true ]]; then
+            expected="$(jq -c '. + ["Go security regression tests","Frontend route regression tests","Utility input sanitizer regression tests"]' <<< "$expected")"
+          fi
+          if [[ "$android" == true ]]; then
+            expected="$(jq -c '. + ["android-shell"]' <<< "$expected")"
+          fi
+
+          get_pr() {
+            gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json state,isDraft,headRefOid,baseRefOid,headRefName,baseRefName,mergeStateStatus,statusCheckRollup
+          }
+          check_identity() {
+            jq -e --arg head "$AUDITED_SHA" --arg base "$BASE_SHA" --arg branch "$REVIEW_BRANCH" --arg target "$FORK_BRANCH" '
+              .state == "OPEN" and .isDraft == false and
+              .headRefOid == $head and .baseRefOid == $base and
+              .headRefName == $branch and .baseRefName == $target' <<< "$1" >/dev/null
+          }
+          # Allow time for GitHub to register path-filtered and managed CI.
+          sleep 60
+          stable=0
+          previous=""
+          ready=false
+          for ((i=0; i<600; i++)); do
+            pr="$(get_pr)"
+            check_identity "$pr" || { echo "::error::Sync PR identity changed."; exit 1; }
+            check_base
+            checks="$(jq -c '.statusCheckRollup' <<< "$pr")"
+            if jq -e 'any(.[]; (.status == "COMPLETED" and (.conclusion|IN("SUCCESS","SKIPPED","NEUTRAL")|not)) or (.state|IN("ERROR","FAILURE")))' <<< "$checks" >/dev/null; then
+              echo "::error::Sync CI failed; leaving the PR open."
               exit 1
             fi
-            sleep 5
-          done
-          [[ "$run_id" =~ ^[0-9]+$ ]]
-          echo "Validation run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id" >> "$GITHUB_STEP_SUMMARY"
-          complete=false
-          for ((i=0; i<180; i++)); do
-            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")"
-            jq -e --arg sha "$AUDITED_SHA" --arg branch "$validation" \
-              '.head_sha == $sha and .head_branch == $branch and .event == "workflow_dispatch"' <<< "$run" >/dev/null
-            if [[ "$(jq -r '.status' <<< "$run")" == completed ]]; then
-              jq -e '.conclusion == "success"' <<< "$run" >/dev/null || {
-                echo "::error::Candidate validation failed; production branch unchanged."
-                exit 1
-              }
-              complete=true
-              break
+            if jq -e --argjson expected "$expected" '
+              . as $checks |
+              all($expected[]; . as $name |
+                any($checks[]; .name == $name and .status == "COMPLETED" and .conclusion == "SUCCESS")) and
+              all($checks[]; (.status == "COMPLETED" and (.conclusion|IN("SUCCESS","SKIPPED","NEUTRAL"))) or .state == "SUCCESS")' <<< "$checks" >/dev/null &&
+              [[ "$(jq -r .mergeStateStatus <<< "$pr")" == CLEAN ]]; then
+              if [[ "$checks" == "$previous" ]]; then ((stable+=1)); else stable=1; fi
+              if [[ "$stable" -ge 3 ]]; then ready=true; break; fi
+            else
+              stable=0
             fi
-            sleep 5
+            previous="$checks"
+            sleep 10
           done
-          [[ "$complete" == true ]] || { echo "::error::Candidate validation timed out."; exit 1; }
+          [[ "$ready" == true ]] || { echo "::error::Sync CI did not become ready; PR left open."; exit 1; }
 
-          jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?filter=latest&per_page=100")"
-          job_id="$(jq -er --arg sha "$AUDITED_SHA" '
-            [.jobs[] | select(.name == "Audit GitHub Actions")] |
-            select(length == 1) | .[0] |
-            select(.head_sha == $sha and .status == "completed" and .conclusion == "success") |
-            select(any(.steps[]; .name == "Annotate workflow security findings" and .conclusion == "success")) |
-            .id' <<< "$jobs")"
-          [[ "$job_id" =~ ^[0-9]+$ ]]
-          check="$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job_id")"
-          jq -e --arg sha "$AUDITED_SHA" '
-            .name == "Audit GitHub Actions" and .head_sha == $sha and
-            .app.id == 15368 and .status == "completed" and .conclusion == "success"' <<< "$check" >/dev/null
+          # Verify the actual audit job, its action step, and the GitHub Actions
+          # integration, not a user-supplied commit status with the same name.
+          link="$(jq -er '[.[]|select(.name == "Audit GitHub Actions" and .status == "COMPLETED" and .conclusion == "SUCCESS")]|select(length==1)|.[0].detailsUrl' <<< "$checks")"
+          [[ "$link" =~ /actions/runs/([0-9]+)/job/([0-9]+)$ ]]
+          run_id="${BASH_REMATCH[1]}"
+          job_id="${BASH_REMATCH[2]}"
+          workflow_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/supply-chain-audit.yml" --jq .id)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" | jq -e --arg sha "$AUDITED_SHA" --arg branch "$REVIEW_BRANCH" --argjson workflow "$workflow_id" '
+            .head_sha == $sha and .head_branch == $branch and .event == "pull_request" and
+            .workflow_id == $workflow and .status == "completed" and .conclusion == "success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job_id" | jq -e --arg sha "$AUDITED_SHA" '
+            .head_sha == $sha and .name == "Audit GitHub Actions" and .conclusion == "success" and
+            any(.steps[]; .name == "Annotate workflow security findings" and .conclusion == "success")' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/check-runs/$job_id" | jq -e --arg sha "$AUDITED_SHA" '
+            .head_sha == $sha and .name == "Audit GitHub Actions" and .app.id == 15368 and .conclusion == "success"' >/dev/null
 
-          # Recheck all race guards, then perform a fast-forward-only promotion
-          # with an exact expected old value. The server's required check remains active.
-          [[ "$(git rev-parse HEAD)" == "$AUDITED_SHA" ]]
-          [[ "$(git ls-remote --exit-code origin "refs/heads/$validation" | cut -f1)" == "$AUDITED_SHA" ]]
-          git merge-base --is-ancestor "$BASE_SHA" "$AUDITED_SHA"
-          check_reviews
+          # Check the final snapshot immediately before merging; GitHub's strict
+          # rule and expected head SHA protect the two refs at merge time.
           check_base
-          git push --force-with-lease="refs/heads/$FORK_BRANCH:$BASE_SHA" origin "$AUDITED_SHA:refs/heads/$FORK_BRANCH"
-          [[ "$(git ls-remote --exit-code origin "refs/heads/$FORK_BRANCH" | cut -f1)" == "$AUDITED_SHA" ]]
-          echo "Automatically synchronized $FORK_BRANCH to $AUDITED_SHA after required checks." >> "$GITHUB_STEP_SUMMARY"
-          # Leave the candidate ref available if validation fails, but remove it
-          # after successful promotion, only if it still points to our SHA.
-          git push --force-with-lease="refs/heads/$validation:$AUDITED_SHA" origin ":refs/heads/$validation"
+          check_strict_rule
+          final="$(get_pr)"
+          check_identity "$final"
+          [[ "$(jq -r .mergeStateStatus <<< "$final")" == CLEAN ]]
+          [[ "$(jq -c .statusCheckRollup <<< "$final")" == "$checks" ]]
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$number/merge" \
+            -f sha="$AUDITED_SHA" -f merge_method=merge | jq -e '.merged == true' >/dev/null
+          merged="$(gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json state,mergeCommit --jq 'select(.state=="MERGED")|.mergeCommit.oid')"
+          [[ "$merged" =~ ^[0-9a-f]{40}$ ]]
+          tree="$(git rev-parse "$AUDITED_SHA^{tree}")"
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/$merged" | jq -e --arg head "$AUDITED_SHA" --arg base "$BASE_SHA" --arg tree "$tree" '
+            .tree.sha == $tree and (.parents|length)==2 and .parents[0].sha == $base and .parents[1].sha == $head' >/dev/null
+          echo "Automatically merged sync PR #$number ($merged)." >> "$GITHUB_STEP_SUMMARY"
+          # GitHub normally deletes the review branch. If it did not, delete
+          # only our exact merged ref, never a concurrently updated branch.
+          remote_review="$(git ls-remote origin "refs/heads/$REVIEW_BRANCH" | cut -f1)"
+          if [[ "$remote_review" == "$AUDITED_SHA" ]]; then
+            git push --force-with-lease="refs/heads/$REVIEW_BRANCH:$AUDITED_SHA" origin ":refs/heads/$REVIEW_BRANCH"
+          fi
 
       - name: Open conflict pull request
         if: steps.sync.outputs.conflict == 'true'

@@ -13,7 +13,6 @@ permissions: {}
 jobs:
   trivy:
     name: Trivy dependency and filesystem scan
-    if: github.event_name != 'workflow_dispatch' || !startsWith(github.ref_name, 'sync/validate-')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -43,7 +42,7 @@ jobs:
 
   zizmor-pr:
     name: Audit GitHub Actions
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'sync/validate-'))
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
