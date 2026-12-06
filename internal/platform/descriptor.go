@@ -9,10 +9,14 @@ import (
 const SameAsLoginFiles = "SAME_AS_LOGIN_FILES"
 
 type CredentialSessionDescriptor struct {
-	Target         string   `json:"Target"`
-	SnapshotFile   string   `json:"SnapshotFile"`
-	JSONFiles      []string `json:"JSONFiles,omitempty"`
-	RecoveryCopies int      `json:"RecoveryCopies,omitempty"`
+	Target string `json:"Target"`
+	// FallbackTokenSelector is "<file in the login directory>::<JSON path>". Some
+	// launchers seal a session that is too large for Credential Manager into
+	// that file instead; a session then needs no credential.
+	FallbackTokenSelector string   `json:"FallbackTokenSelector,omitempty"`
+	SnapshotFile          string   `json:"SnapshotFile"`
+	JSONFiles             []string `json:"JSONFiles,omitempty"`
+	RecoveryCopies        int      `json:"RecoveryCopies,omitempty"`
 }
 
 // ConfigOverride sets a scalar value in a launcher-owned JSON or YAML file.
@@ -70,7 +74,10 @@ type Descriptor struct {
 	ExesToEnd                []string               `json:"ExesToEnd,omitempty"`
 	PathListToClear          []string               `json:"PathListToClear,omitempty"`
 	// Exact transient login files reset only by Add New, never by a swap.
-	AddNewFilesToClear []string          `json:"AddNewFilesToClear,omitempty"`
+	AddNewFilesToClear []string `json:"AddNewFilesToClear,omitempty"`
+	// Exact files a game leaves for the last account; deleted when the account changes, never saved.
+	// Entries are paths or REG_DIR::<HIVE\Key:Value>::<relative path> for registry-recorded install folders.
+	SwitchFilesToClear []string          `json:"SwitchFilesToClear,omitempty"`
 	LoginFiles         map[string]string `json:"LoginFiles,omitempty"`
 	AllFilesRequired   bool              `json:"AllFilesRequired"`
 	// Each pattern must contain a nonempty login file before a session can be saved or restored.
