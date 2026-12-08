@@ -3,6 +3,8 @@ package platforms
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	_ "embed"
 	"fmt"
 	"io"
 	"net"
@@ -43,6 +45,12 @@ func ParseRiotLockfile(data string) (RiotLockfile, error) {
 	return RiotLockfile{Port: port, Password: password, Protocol: protocol}, nil
 }
 
+// riotClientCAPEM is the loopback API trust anchor published in Riot's League Director.
+// https://github.com/RiotGames/leaguedirector/blob/6ddb4ceb45974d6518b43d14522fa9b5ea422139/resources/riotgames.pem
+//
+//go:embed riotgames.pem
+var riotClientCAPEM []byte
+
 // RiotClientAPIValue reads a string from the running Riot Client's local API.
 //
 // lockfilePath is the client's Config\lockfile, endpoint a path such as
@@ -50,10 +58,16 @@ func ParseRiotLockfile(data string) (RiotLockfile, error) {
 // is non-empty the response's "puuid" must match it: the live client may be
 // signed in as a different account than the one the value is being read for.
 //
-// The local API serves a Riot-signed certificate for "127.0.0.1"; it is only
-// reachable on loopback and gated by the lockfile password, so the TLS chain is
-// not verified.
+// HTTPS connections verify the server against Riot's CA and the loopback address.
 func RiotClientAPIValue(ctx context.Context, lockfilePath, endpoint, jsonPath, expectPUUID string) (string, error) {
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(riotClientCAPEM) {
+		return "", fmt.Errorf("riot client api: invalid embedded CA certificate")
+	}
+	return riotClientAPIValue(ctx, lockfilePath, endpoint, jsonPath, expectPUUID, roots)
+}
+
+func riotClientAPIValue(ctx context.Context, lockfilePath, endpoint, jsonPath, expectPUUID string, roots *x509.CertPool) (string, error) {
 	raw, err := os.ReadFile(lockfilePath)
 	if err != nil {
 		return "", fmt.Errorf("riot client not running: %w", err)
@@ -78,7 +92,7 @@ func RiotClientAPIValue(ctx context.Context, lockfilePath, endpoint, jsonPath, e
 	client := &http.Client{
 		Transport: &http.Transport{
 			Proxy:           nil,
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // loopback-only, lockfile-authenticated
+			TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
