@@ -2,6 +2,7 @@ package platforms
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +12,7 @@ import (
 	"testing"
 )
 
-func startFakeRiotClient(t *testing.T, body string) string {
+func startFakeRiotClient(t *testing.T, body string) (string, *x509.CertPool) {
 	t.Helper()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, pass, ok := r.BasicAuth()
@@ -34,25 +35,30 @@ func startFakeRiotClient(t *testing.T, body string) string {
 	if err := os.WriteFile(lock, []byte(fmt.Sprintf("Riot Client:1234:%s:s3cret:https", u.Port())), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return lock
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	return lock, roots
 }
 
 func TestRiotClientAPIValue(t *testing.T) {
-	lock := startFakeRiotClient(t, `{"puuid":"ABC-123","icon":29,"game_name":"Lumi"}`)
+	lock, roots := startFakeRiotClient(t, `{"puuid":"ABC-123","icon":29,"game_name":"Lumi"}`)
 	ctx := context.Background()
 
-	got, err := RiotClientAPIValue(ctx, lock, "/chat/v1/me", "icon", "")
+	got, err := riotClientAPIValue(ctx, lock, "/chat/v1/me", "icon", "", roots)
 	if err != nil || got != "29" {
 		t.Fatalf("got %q, %v", got, err)
 	}
-	if got, err := RiotClientAPIValue(ctx, lock, "chat/v1/me", "icon", "abc-123"); err != nil || got != "29" {
+	if got, err := riotClientAPIValue(ctx, lock, "chat/v1/me", "icon", "abc-123", roots); err != nil || got != "29" {
 		t.Fatalf("matching puuid: got %q, %v", got, err)
 	}
-	if _, err := RiotClientAPIValue(ctx, lock, "/chat/v1/me", "icon", "someone-else"); err == nil {
+	if _, err := riotClientAPIValue(ctx, lock, "/chat/v1/me", "icon", "someone-else", roots); err == nil {
 		t.Fatal("expected error when signed in as another account")
 	}
-	if _, err := RiotClientAPIValue(ctx, lock, "/chat/v1/me", "missing", ""); err == nil {
+	if _, err := riotClientAPIValue(ctx, lock, "/chat/v1/me", "missing", "", roots); err == nil {
 		t.Fatal("expected error for missing field")
+	}
+	if _, err := RiotClientAPIValue(ctx, lock, "/chat/v1/me", "icon", ""); err == nil {
+		t.Fatal("expected the Riot trust store to reject an unrelated certificate")
 	}
 	if _, err := RiotClientAPIValue(ctx, filepath.Join(t.TempDir(), "nope"), "/chat/v1/me", "icon", ""); err == nil {
 		t.Fatal("expected error when the client is not running")
