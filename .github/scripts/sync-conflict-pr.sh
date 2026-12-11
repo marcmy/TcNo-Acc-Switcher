@@ -30,7 +30,11 @@ bot=(git -c user.name="github-actions[bot]" -c user.email="41898282+github-actio
 
 tmp="$(mktemp -d)"
 wt="$tmp/worktree"
+upstream_wt="$tmp/upstream"
+repo_dir="$PWD"
 cleanup() {
+    cd "$repo_dir"
+    git worktree remove --force "$upstream_wt" >/dev/null 2>&1 || true
     git worktree remove --force "$wt" >/dev/null 2>&1 || true
     rm -rf "$tmp"
 }
@@ -59,6 +63,10 @@ git worktree add -q --detach "$wt" "$base"
 cd "$wt"
 
 "${bot[@]}" merge --no-commit --no-ff "${merge_opts[@]}" "$upstream" >/dev/null 2>&1 || true
+if ! git rev-parse --verify -q MERGE_HEAD >/dev/null; then
+    echo "::error::Upstream merge did not leave a merge state."
+    exit 1
+fi
 mapfile -t conflicts < <(git diff --name-only --diff-filter=U)
 # Modify/delete conflicts have only one of the "ours" (2) and "theirs" (3) stages
 mapfile -t deleted < <(git ls-files -u | awk -F'\t' '{ split($1, f, " "); s[$2] = s[$2] f[3] } END { for (p in s) if (s[p] !~ /2/ || s[p] !~ /3/) print p }' | sort)
@@ -98,8 +106,11 @@ if [[ ${#editable[@]} -eq 0 ]]; then
     done
     "${bot[@]}" commit -q -m "Merge $UPSTREAM_NAME into $FORK_BRANCH"
 else
-    git merge --abort
-    git checkout -q --detach "$upstream"
+    # A merge and abort may leave files dirty when upstream changes their Git attributes.
+    # Start from a fresh checkout of upstream to prepare the PR branch.
+    cd "$repo_dir"
+    git worktree add -q --detach "$upstream_wt" "$upstream"
+    cd "$upstream_wt"
     keep_fork_paths
     for file in "${fixed[@]}"; do
         if git cat-file -e "$base:$file" 2>/dev/null; then
@@ -113,7 +124,7 @@ else
     fi
 fi
 head="$(git rev-parse HEAD)"
-cd - >/dev/null
+cd "$repo_dir"
 
 pr="$(gh pr list --head "$sync_branch" --base "$FORK_BRANCH" --state open --json number --jq '.[0].number // empty')"
 if git fetch -q origin "$sync_branch" 2>/dev/null; then
