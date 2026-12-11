@@ -168,6 +168,10 @@ func (p *PlatformService) startupSnapshot(withCounts bool) (PlatformStartup, err
 		if err := saveSettingsAtomic(exeDir, settings); err != nil {
 			return PlatformStartup{}, err
 		}
+	} else if p.adoptNewPlatforms(&settings, raw, names) {
+		if err := saveSettingsAtomic(exeDir, settings); err != nil {
+			return PlatformStartup{}, err
+		}
 	}
 	disabled := sliceToSet(settings.DisabledPlatforms)
 	home := computeHomeOrder(names, disabled, settings.PlatformOrder)
@@ -354,18 +358,6 @@ func sanitizeHexColor(value string) string {
 		}
 	}
 	return strings.ToLower(s)
-}
-
-func ResolvePlatformsJSONPath(exeDir string) (string, error) {
-	s, err := loadSettings(exeDir)
-	if err != nil {
-		return "", err
-	}
-	return resolvePlatformsPath(exeDir, s), nil
-}
-
-func (p *PlatformService) resolvePlatformsPath(exeDir string, s AppSettings) string {
-	return resolvePlatformsPath(exeDir, s)
 }
 
 func resolvePlatformsPath(exeDir string, s AppSettings) string {

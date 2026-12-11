@@ -20,7 +20,7 @@ func profileImageProviderLog() *slog.Logger {
 
 func platformProfileImageSource(platformKey, folder string, ctx platform.PathTokenContext) (profileImageSource, bool, error) {
 	key := strings.ToLower(strings.TrimSpace(platformKey))
-	d, _, err := readDescriptor(platformKey)
+	d, err := readDescriptor(platformKey)
 	if err != nil {
 		return profileImageSource{}, false, err
 	}
@@ -34,11 +34,8 @@ func platformProfileImageSource(platformKey, folder string, ctx platform.PathTok
 		src, err := basicplatforms.EAImageSource(cachePat, userPat, fallbacks...)
 		return profileImageSource{LocalPath: src.LocalPath, RemoteURL: src.RemoteURL}, true, err
 	case "rockstar":
-		// Rockstar built-ins should resolve from descriptor paths (Documents), not platform exe folder context.
+		// Rockstar built-ins resolve from descriptor paths, not the platform exe folder.
 		dataPat := builtInPatternPath(d, "", platform.PathTokenContext{}, d.Extras.BuiltInProfileImageFile, vars, "", false)
-		if strings.TrimSpace(dataPat) == "" {
-			dataPat = builtInPatternPath(d, "", platform.PathTokenContext{}, `%Documents%\Rockstar Games\Social Club\Launcher\Renderer\Default\Cache\Cache_Data\data_*`, vars, "", false)
-		}
 		fallbacks := builtInPatternFallbacks(d, "", platform.PathTokenContext{}, d.Extras.BuiltInProfileImageFileFallbacks, vars, "", false)
 		src, err := basicplatforms.RockstarImageSource(dataPat, fallbacks...)
 		return profileImageSource{LocalPath: src.LocalPath, RemoteURL: src.RemoteURL}, true, err
@@ -61,7 +58,7 @@ func platformHasProfileImageSource(platformKey string) bool {
 
 func platformSuggestedSaveName(platformKey, folder string, ctx platform.PathTokenContext) (string, bool, error) {
 	key := strings.ToLower(strings.TrimSpace(platformKey))
-	d, _, err := readDescriptor(platformKey)
+	d, err := readDescriptor(platformKey)
 	if err != nil {
 		return "", false, err
 	}
@@ -87,11 +84,8 @@ func platformSuggestedSaveName(platformKey, folder string, ctx platform.PathToke
 		name, err := basicplatforms.EASuggestedName(dataPat, userPat, fallbacks...)
 		return strings.TrimSpace(name), true, err
 	case "rockstar":
-		// Rockstar built-ins should resolve from descriptor paths (Documents), not platform exe folder context.
+		// Rockstar built-ins resolve from descriptor paths, not the platform exe folder.
 		dataPat := builtInPatternPath(d, "", platform.PathTokenContext{}, d.Extras.BuiltInUsernameFile, vars, "", false)
-		if strings.TrimSpace(dataPat) == "" {
-			dataPat = builtInPatternPath(d, "", platform.PathTokenContext{}, `%Documents%\Rockstar Games\Social Club\Launcher\Renderer\Default\Cache\Cache_Data\data_*`, vars, "", false)
-		}
 		profileImageProviderLog().Debug("rockstar suggested-name pattern", "builtInUsernameFile", d.Extras.BuiltInUsernameFile, "resolvedDataPattern", dataPat)
 		fallbacks := builtInPatternFallbacks(d, "", platform.PathTokenContext{}, d.Extras.BuiltInUsernameFileFallbacks, vars, "", false)
 		name, err := basicplatforms.RockstarSuggestedName(dataPat, fallbacks...)
@@ -125,7 +119,7 @@ func platformProfileImagesSavedPerAccount(platformKey string) bool {
 	if k == "ea desktop" || k == "rockstar" {
 		return true
 	}
-	d, _, err := readDescriptor(platformKey)
+	d, err := readDescriptor(platformKey)
 	if err != nil {
 		return false
 	}
@@ -148,7 +142,7 @@ func platformProfileImageSourceFromSavedAccount(platformKey, accountName string)
 	if err != nil {
 		return profileImageSource{}, false, err
 	}
-	d, _, err := readDescriptor(platformKey)
+	d, err := readDescriptor(platformKey)
 	if err != nil {
 		return profileImageSource{}, false, err
 	}
@@ -164,9 +158,6 @@ func platformProfileImageSourceFromSavedAccount(platformKey, accountName string)
 		return profileImageSource{LocalPath: src.LocalPath, RemoteURL: src.RemoteURL}, true, err
 	case "rockstar":
 		dataPat := builtInPatternPath(d, "", platform.PathTokenContext{}, d.Extras.BuiltInProfileImageFile, vars, root, true)
-		if strings.TrimSpace(dataPat) == "" {
-			dataPat = builtInPatternPath(d, "", platform.PathTokenContext{}, `%Documents%\Rockstar Games\Social Club\Launcher\Renderer\Default\Cache\Cache_Data\data_*`, vars, root, true)
-		}
 		fallbacks := builtInPatternFallbacks(d, "", platform.PathTokenContext{}, d.Extras.BuiltInProfileImageFileFallbacks, vars, root, true)
 		src, err := basicplatforms.RockstarImageSource(dataPat, fallbacks...)
 		return profileImageSource{LocalPath: src.LocalPath, RemoteURL: src.RemoteURL}, true, err

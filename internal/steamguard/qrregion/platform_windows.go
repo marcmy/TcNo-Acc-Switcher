@@ -54,8 +54,6 @@ const (
 
 	colorWindow = 5
 
-	psSolid = 0
-
 	dpiAwarenessPerMonitorV2 = ^uintptr(3) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (-4)
 
 	smXVirtualScreen  = 76
@@ -610,7 +608,7 @@ func paintInstruction(dc uintptr, state *overlayState, wash uintptr) {
 		return
 	}
 	font, _, _ := procCreateFontW.Call(
-		uintptr(^uintptr(instructionFontHeight-1)), 0, 0, 0, fontWeightSemibold, 0, 0, 0,
+		^uintptr(instructionFontHeight-1), 0, 0, 0, fontWeightSemibold, 0, 0, 0,
 		fontCharsetDefault, fontOutPrecisTT, fontClipDefault, fontQualityCleartype, fontPitchDefault,
 		uintptr(unsafe.Pointer(faceName)),
 	)

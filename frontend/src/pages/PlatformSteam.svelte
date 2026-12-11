@@ -8,15 +8,11 @@
   import PlatformAccountsBase from "../components/PlatformAccountsBase.svelte";
   import SteamGamesView from "../components/SteamGamesView.svelte";
   import type { AccountNameStatus, PlatformAccountAdapter, SharedMenuItems } from "../components/PlatformAccountAdapter";
-  import type { TagDefRow } from "../lib/accountTagsContext";
   import type { MenuItemDef } from "../stores/contextMenu";
-  import type { PlatformSortKind } from "../stores/platformListSort";
   import { pushToast } from "../stores/toast";
   import { t } from "../stores/i18n";
-  import { openConfirm, openPrompt } from "../stores/modal";
   import * as SteamService from "../../bindings/TcNo-Acc-Switcher/internal/steam/steamservice.js";
   import {
-    AccountDTO,
     AccountPatch,
     SteamAccountEnrichmentDTO,
     SteamAccountListItemDTO,
@@ -35,9 +31,7 @@
     refreshSteamGuardVaultUnlocked,
     steamGuardVaultUnlockedNow,
   } from "../lib/steam/steamGuardQuickCopy";
-  import { reportLaunchFailure } from "../lib/adminFlow";
   import { fuzzyWordsMatch } from "../lib/searchFuzzy";
-  import { formatLastLoginForLocale } from "../lib/formatLastLogin";
   import { shortcutIconIndexes, steamGameIconUrl } from "../lib/shortcutAssets";
   import {
     clearSteamGuardActionAccount,
@@ -412,6 +406,12 @@
   }
 
   onMount(() => {
+    // Nothing loads the Steam app catalogue at startup, and this page can be
+    // reached without the home tile's hover or focus having started it (a
+    // shortcut, the CLI, search, a remembered page). Start it first: the games
+    // lists below wait on it, and a load already under way is joined, not
+    // repeated.
+    void SteamService.PreloadSteamAppNames().catch(() => {});
     void steamBrowserAvailable().then((ok) => (steamBrowserSupported = ok));
 
     void (async () => {
@@ -442,6 +442,9 @@
   });
 
   onDestroy(() => {
+    // Lets the backend drop the app catalogue once Steam has gone unused for a
+    // while; coming back before then finds it still loaded.
+    void SteamService.ReleaseSteamAppNames().catch(() => {});
     offShortcutsUpdated?.();
     clearSteamGuardActionAccount();
     resetSteamPageTab();
