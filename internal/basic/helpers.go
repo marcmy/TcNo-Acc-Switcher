@@ -7,10 +7,6 @@ import (
 	"TcNo-Acc-Switcher/internal/platform"
 )
 
-func loadDescriptor(raw []byte, platformKey string) (platform.Descriptor, error) {
-	return platform.ParseDescriptor(raw, platformKey)
-}
-
 func stripREG(key string) string {
 	k := strings.TrimSpace(key)
 	if strings.HasPrefix(strings.ToUpper(k), "REG:") {
@@ -81,8 +77,8 @@ func parseJSONSelect(prefix, key string) (filePath, jsonPath string, ok bool) {
 	return filePath, jsonPath, ok
 }
 
-func parseJSONSelectPlain(prefix, key string) (filePath, jsonPath string, ok bool) {
-	return parseJSONPathAction(prefix, key)
+func parseJSONSelectPlain(key string) (filePath, jsonPath string, ok bool) {
+	return parseJSONPathAction("JSON_SELECT", key)
 }
 
 func expandPlatformPath(s string, platformFolder string, ctx platform.PathTokenContext) string {
@@ -92,12 +88,4 @@ func expandPlatformPath(s string, platformFolder string, ctx platform.PathTokenC
 
 func accountCacheDir(platformKey, accountName string) (string, error) {
 	return paths.AccountCacheDir(platformKey, accountName)
-}
-
-func safeFileName(s string) string {
-	out := paths.WindowsFileName(s, 200)
-	if out == "" {
-		return "_"
-	}
-	return out
 }

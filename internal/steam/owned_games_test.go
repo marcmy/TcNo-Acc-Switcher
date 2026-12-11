@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -24,9 +25,7 @@ func useOwnedGamesRoot(t *testing.T, installed []InstalledGameInfo) {
 	t.Helper()
 	paths.ResetForTest(t.TempDir())
 
-	steamAppNameMapMu.Lock()
-	steamAppNameMapMem = nil
-	steamAppNameMapMu.Unlock()
+	resetSteamAppNameLookup()
 	cachePath, err := appIdsUserPath()
 	if err != nil {
 		t.Fatal(err)
@@ -42,17 +41,23 @@ func useOwnedGamesRoot(t *testing.T, installed []InstalledGameInfo) {
 	installedFn, warmFn, localFn, ownersFn := ownedGamesInstalledFn, ownedGamesWarmFn, ownedGamesLocalIconsFn, ownedGamesLocalOwnersFn
 	appInfoFn := appInfoNamesFn
 	t.Cleanup(func() {
+		// The artwork pass reads ownedGamesWarmFn inside its goroutine.
+		for ownedGamesWarming.Load() {
+			runtime.Gosched()
+		}
 		ownedGamesInstalledFn, ownedGamesWarmFn = installedFn, warmFn
 		ownedGamesLocalIconsFn = localFn
 		ownedGamesLocalOwnersFn = ownersFn
 		appInfoNamesFn = appInfoFn
-		steamAppNameMapMu.Lock()
-		steamAppNameMapMem = nil
-		steamAppNameMapMu.Unlock()
+		resetSteamAppNameLookup()
 	})
 	// Keeps whatever this machine's Steam client has cached out of the assertions.
 	appInfoNamesFn = func() map[string]string { return nil }
-	ownedGamesInstalledFn = func(map[string]string, map[string]string) []InstalledGameInfo { return installed }
+	installedIDs := make(map[string]string, len(installed))
+	for _, game := range installed {
+		installedIDs[game.AppID] = game.Name
+	}
+	ownedGamesInstalledFn = func() map[string]string { return installedIDs }
 	ownedGamesWarmFn = func(context.Context, []string) map[string]string { return nil }
 	ownedGamesLocalOwnersFn = func() map[string][]string { return nil }
 	// Stands in for a librarycache that has art for everything, so the join is

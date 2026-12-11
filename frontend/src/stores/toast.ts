@@ -1,4 +1,4 @@
-import { get, writable } from 'svelte/store'
+import { writable } from 'svelte/store'
 
 const defaultToastDurationMs = 5000
 
@@ -111,8 +111,3 @@ export function dismissToastById(id: string): void {
 }
 
 export const toastStore = { subscribe }
-
-/** Read current list (e.g. tests). */
-function getToasts(): ToastItem[] {
-  return get({ subscribe })
-}

@@ -54,12 +54,12 @@ func TestDecodeCompactAppArrayRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{"10": "Ten", "440": "Team Fortress 2", "730": "Counter-Strike 2", "100000": ""}
-	if len(m) != len(want) {
-		t.Fatalf("got %d entries, want %d", len(m), len(want))
+	if m.len() != len(want) {
+		t.Fatalf("got %d entries, want %d", m.len(), len(want))
 	}
 	for id, name := range want {
-		if m[id] != name {
-			t.Fatalf("id %s: got %q, want %q", id, m[id], name)
+		if m.name(id) != name {
+			t.Fatalf("id %s: got %q, want %q", id, m.name(id), name)
 		}
 	}
 }
@@ -140,7 +140,7 @@ func TestDecodeCompactAppArrayRejects(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, err := decodeCompactAppArray(tc.raw)
 			if err == nil {
-				t.Fatalf("expected error, got %d entries", len(m))
+				t.Fatalf("expected error, got %d entries", m.len())
 			}
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error %q does not mention %q", err, tc.want)
@@ -182,7 +182,7 @@ func TestDownloadAppNameMapFallsBackToJSONMirror(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			paths.ResetForTest(t.TempDir())
-			t.Cleanup(func() { setSteamAppNameMapMemory(nil) })
+			t.Cleanup(func() { resetSteamAppNameLookup() })
 
 			var hits []string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -209,12 +209,12 @@ func TestDownloadAppNameMapFallsBackToJSONMirror(t *testing.T) {
 			if len(hits) != 2 {
 				t.Fatalf("expected both sources tried, got %v", hits)
 			}
-			m, err := getSteamAppNameMapCached()
+			m, err := lookupCachedAppNames([]uint32{440, 730})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if m["730"] != "Counter-Strike 2" {
-				t.Fatalf("unexpected name from the JSON mirror: %q", m["730"])
+			if m.name("730") != "Counter-Strike 2" {
+				t.Fatalf("unexpected name from the JSON mirror: %q", m.name("730"))
 			}
 		})
 	}
@@ -223,7 +223,7 @@ func TestDownloadAppNameMapFallsBackToJSONMirror(t *testing.T) {
 func TestDownloadAppNameMapPrefersCompact(t *testing.T) {
 	paths.ResetForTest(t.TempDir())
 	t.Cleanup(func() {
-		setSteamAppNameMapMemory(nil)
+		resetSteamAppNameLookup()
 	})
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -246,12 +246,12 @@ func TestDownloadAppNameMapPrefersCompact(t *testing.T) {
 	if err := downloadAndStoreAppNameMap(context.Background(), "test"); err != nil {
 		t.Fatal(err)
 	}
-	m, err := getSteamAppNameMapCached()
+	m, err := lookupCachedAppNames([]uint32{440, 730})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m["440"] != "Team Fortress 2" {
-		t.Fatalf("unexpected name from compact source: %q", m["440"])
+	if m.name("440") != "Team Fortress 2" {
+		t.Fatalf("unexpected name from compact source: %q", m.name("440"))
 	}
 }
 
@@ -259,7 +259,7 @@ func TestDownloadAppNameMapPrefersCompact(t *testing.T) {
 // must not scale with the number of sources tried.
 func TestEnsureAppNameMapBoundsBlockingDownload(t *testing.T) {
 	paths.ResetForTest(t.TempDir())
-	t.Cleanup(func() { setSteamAppNameMapMemory(nil) })
+	t.Cleanup(func() { resetSteamAppNameLookup() })
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
@@ -280,7 +280,7 @@ func TestEnsureAppNameMapBoundsBlockingDownload(t *testing.T) {
 	t.Cleanup(func() { steamAppNameMapOnDemandTimeout = restoreTimeout })
 
 	start := time.Now()
-	if _, err := ensureAppNameMap(context.Background()); err == nil {
+	if _, err := steamAppNamesFor(context.Background(), []string{"730"}); err == nil {
 		t.Fatal("expected the blocking download to fail")
 	}
 	if elapsed := time.Since(start); elapsed > 4*steamAppNameMapOnDemandTimeout {

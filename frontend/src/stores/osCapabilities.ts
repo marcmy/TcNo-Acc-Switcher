@@ -60,8 +60,3 @@ export const currentOS: Readable<string> = derived(
 export function getCapabilities(): OSCapabilities {
   return get(capabilities);
 }
-
-/** Non-reactive read of the OS. */
-export function getCurrentOS(): string {
-  return get(currentOS);
-}

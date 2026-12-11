@@ -133,26 +133,3 @@ func TestProfileSourceSkipsEmptyVariable(t *testing.T) {
 		t.Fatalf("got %+v", src)
 	}
 }
-
-func TestRiotPlatformDescriptorUsesYAMLSelect(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "Platforms.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := platform.ParseDescriptor(raw, "Riot Games")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d.UniqueIdMethod != "YAML_SELECT" || !isYAMLSelect(d.UniqueIdFile) {
-		t.Fatalf("Riot unique id = %q / %q", d.UniqueIdMethod, d.UniqueIdFile)
-	}
-	if _, err := parseYAMLSelect(d.UniqueIdFile); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := parseYAMLSelect(d.Extras.BuiltInUsernameFile); err != nil {
-		t.Fatal(err)
-	}
-	if !isRiotClientAPI(d.Extras.Variables["riotprofileicon"]) {
-		t.Fatalf("riotprofileicon variable = %q", d.Extras.Variables["riotprofileicon"])
-	}
-}

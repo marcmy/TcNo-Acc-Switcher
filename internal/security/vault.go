@@ -474,7 +474,7 @@ func disableSavedAccountEncryptionWithKey(password string, key []byte, removingP
 		}
 	}
 	if len(failures) > 0 {
-		if err := quarantineFailures(password, key, failures); err != nil {
+		if err := quarantineFailures(failures); err != nil {
 			_ = os.Remove(journal)
 			return err
 		}
@@ -794,7 +794,7 @@ func unpackDir(data []byte, dest string) error {
 			if err := root.MkdirAll(name, 0o755); err != nil {
 				return err
 			}
-		case tar.TypeReg, tar.TypeRegA:
+		case tar.TypeReg: // the reader normalizes legacy TypeRegA entries
 			if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 				return err
 			}
@@ -877,15 +877,6 @@ func readIDsLite(path string) (map[string]string, error) {
 		f.IDs = map[string]string{}
 	}
 	return f.IDs, nil
-}
-
-func writeIDsLite(path string, ids map[string]string) error {
-	f := idsFileLite{IDs: ids}
-	data, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeFileAtomicDurable(path, append(data, '\n'), 0o644)
 }
 
 func removeAccountFromIDs(platformKey, uniqueID string) error {
