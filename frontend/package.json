@@ -22,7 +22,7 @@
     "@sveltejs/vite-plugin-svelte": "7.3.2",
     "@tsconfig/svelte": "5.0.9",
     "@types/node": "26.6.11",
-    "sass": "1.108.2",
+    "sass": "1.109.0",
     "svelte": "5.60.2",
     "svelte-check": "4.7.9",
     "svgo": "4.1.0",
