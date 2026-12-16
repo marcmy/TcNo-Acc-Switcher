@@ -47,3 +47,13 @@ updates:
     open-pull-requests-limit: 100
     cooldown:
       default-days: 7
+
+  - package-ecosystem: "docker"
+    directory: "/build/docker"
+    schedule:
+      interval: "daily"
+      time: "12:00"
+      timezone: "America/New_York"
+    open-pull-requests-limit: 100
+    cooldown:
+      default-days: 7
