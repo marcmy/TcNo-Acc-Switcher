@@ -21,7 +21,7 @@
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@tsconfig/svelte": "5.0.9",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "sass": "1.109.0",
     "svelte": "5.60.2",
     "svelte-check": "4.7.9",
