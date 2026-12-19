@@ -1,6 +1,7 @@
 name: Security regression tests
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'internal/**'
