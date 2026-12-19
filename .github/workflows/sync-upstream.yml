@@ -49,6 +49,7 @@ jobs:
 
   sync:
     permissions:
+      actions: write
       contents: write
       pull-requests: write
     if: github.repository == 'marcmy/TcNo-Acc-Switcher'
@@ -132,6 +133,38 @@ jobs:
           UPSTREAM_REF: upstream/${{ env.UPSTREAM_BRANCH }}
           UPSTREAM_NAME: ${{ env.UPSTREAM_REPO }}@${{ env.UPSTREAM_BRANCH }}
         run: bash .github/scripts/sync-conflict-pr.sh
+
+      - name: Dispatch checks for default-token sync
+        if: steps.publish.outputs.published_sha != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          SYNC_TOKEN_PRESENT: ${{ secrets.SYNC_TOKEN != '' }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            // A dedicated PAT already emits normal push events. Only compensate for
+            // GITHUB_TOKEN's suppressed push workflows when the fallback was used.
+            if (process.env.SYNC_TOKEN_PRESENT === 'true') {
+              core.info('Dedicated sync credential used; normal push triggers apply.');
+              return;
+            }
+            const { execFileSync } = require('node:child_process');
+            const paths = execFileSync('git', ['diff', '--name-only', '-z', 'HEAD^1', 'HEAD']).toString('utf8').split('\0').filter(Boolean);
+            const workflows = ['supply-chain-audit.yml'];
+            if (paths.some(p => p.startsWith('build/android/') || p === '.github/workflows/android-build.yml')) workflows.push('android-build.yml');
+            if (paths.some(p => /^(internal|frontend|tools|other\/tools)\//.test(p) || ['go.mod', 'go.sum', '.github/workflows/release.yml', '.github/workflows/security-regression.yml'].includes(p))) workflows.push('security-regression.yml');
+            const results = await Promise.allSettled(workflows.map(workflow_id =>
+              github.rest.actions.createWorkflowDispatch({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: 'master',
+                workflow_id
+              })
+            ));
+            const failed = results.flatMap((result, index) =>
+              result.status === 'rejected' ? [`${workflows[index]}: ${result.reason}`] : []
+            );
+            if (failed.length) core.setFailed(failed.join('; '));
 
   audit-synced-workflows:
     name: Audit synced GitHub Actions
