@@ -16,8 +16,8 @@ require (
 	github.com/ldclabs/cose v1.5.0
 	github.com/makiuchi-d/gozxing v0.1.1
 	github.com/nfnt/resize v0.0.0-20180221191011-83c6a9932646
-	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c
-	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef
+	github.com/srwiley/oksvg v0.1.0
+	github.com/srwiley/rasterx v0.0.0-20261128041338-3ef3aeed05cd
 	github.com/syndtr/goleveldb v1.0.0
 	github.com/tc-hib/winres v0.3.1
 	github.com/tidwall/gjson v1.21.3
