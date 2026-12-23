@@ -10,6 +10,9 @@ strictDepBuilds: true
 savePrefix: ''
 
 overrides:
+  # Use css-select 7 with its compatible, patched domutils 4 dependency.
+  svgo>css-select: 7.0.0
+  css-select@7>domutils: 4.1.2
   css-what@<8.1.0: 8.1.0
   '@parcel/watcher': 2.5.6
   esbuild: 0.25.12
