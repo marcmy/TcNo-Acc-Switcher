@@ -4,10 +4,10 @@ github.com/Jleagle/steam-go v0.0.0-20260923192236-76605a554b75 h1:JgQUT17tA2SY5X
 github.com/Jleagle/steam-go v0.0.0-20260923192236-76605a554b75/go.mod h1:symNYk+j/QYPdmfARckVymQEUaOZ3bRPbBM95VEauIE=
 github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyUc+g=
 github.com/Microsoft/go-winio v0.6.4/go.mod h1:1xl5JXG4ze/m74GH6Dc4Mwxfc3VL5siRVQjIAlHH07U=
-github.com/antchfx/htmlquery v1.3.7 h1:KCUklE1EO/xm6iS3CWx6iatFlcnENBk4I4UYa2pBmLU=
-github.com/antchfx/htmlquery v1.3.7/go.mod h1:/uBTMnFEl6LaBlIgw3KZ+c061tAQdlfbCXObZoxwQf4=
-github.com/antchfx/xpath v1.3.9 h1:muXJSod6jRzhsiUjvduNSxsRSptFZ2GOJ1oMD1QkPSA=
-github.com/antchfx/xpath v1.3.9/go.mod h1:i54GszH55fYfBmoZXapTHN8T8tkcHfRgLyVwwqzXNcs=
+github.com/antchfx/htmlquery v1.4.0 h1:CGAP7qF7z6kJ2ipvY3ky1WJg2SFmvwWGsOUFSJ9vgp4=
+github.com/antchfx/htmlquery v1.4.0/go.mod h1:A0wCaehSF7/InVqgmbmkTDYjH269KTBxHhxUQAdKSow=
+github.com/antchfx/xpath v1.4.0 h1:Tvlfhz9rO8UpGHHiUKC1+dqV5ajacWbQM+89ySFhF6k=
+github.com/antchfx/xpath v1.4.0/go.mod h1:i54GszH55fYfBmoZXapTHN8T8tkcHfRgLyVwwqzXNcs=
 github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
 github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
 github.com/danieljoos/wincred v1.2.3 h1:v7dZC2x32Ut3nEfRH+vhoZGvN72+dQ/snVXo/vMFLdQ=
