@@ -16,7 +16,7 @@ env:
   UPSTREAM_REPO: TCNOco/TcNo-Acc-Switcher
   UPSTREAM_BRANCH: master
   # Paths that always keep the fork's version, so upstream CI changes never land here
-  KEEP_FORK_PATHS: .github/workflows
+  KEEP_FORK_PATHS: .github/workflows .github/scripts/publish_validated_sync.py .github/scripts/test_publish_validated_sync.py
   # Generated lockfiles that sync-conflicts.yml regenerates, space-separated
   LOCKFILES: frontend/pnpm-lock.yaml go.sum
 
@@ -50,12 +50,13 @@ jobs:
   sync:
     permissions:
       actions: write
+      checks: read
       contents: write
       pull-requests: write
     if: github.repository == 'marcmy/TcNo-Acc-Switcher'
     runs-on: ubuntu-latest
     environment: upstream-sync
-    timeout-minutes: 20
+    timeout-minutes: 40
 
     outputs:
       published_sha: ${{ steps.publish.outputs.published_sha }}
@@ -65,8 +66,8 @@ jobs:
         with:
           ref: ${{ env.FORK_BRANCH }}
           fetch-depth: 0
-          # A PAT lets the push trigger the fork's CI
-          token: ${{ secrets.SYNC_TOKEN || github.token }}
+          # Keep the final protected-branch push subject to normal checks.
+          token: ${{ github.token }}
 
       - name: Merge upstream
         id: sync
@@ -80,6 +81,7 @@ jobs:
 
           base="$(git rev-parse HEAD)"
           echo "base_sha=$base" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$(git rev-parse "upstream/$UPSTREAM_BRANCH")" >> "$GITHUB_OUTPUT"
           if git merge-base --is-ancestor "upstream/$UPSTREAM_BRANCH" HEAD; then
               echo "$FORK_BRANCH already contains upstream/$UPSTREAM_BRANCH."
               exit 0
@@ -111,17 +113,21 @@ jobs:
           git commit --no-edit
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
-      # OPTIONAL: build or test the merge before it is pushed
-      # - name: Validate merged branch
-      #   if: steps.sync.outputs.changed == 'true'
-      #   run: make test
-
-      - name: Push sync
+      - name: Validate and publish clean merge
         id: publish
         if: steps.sync.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          BASE_SHA: ${{ steps.sync.outputs.base_sha }}
+          SOURCE_SHA: ${{ steps.sync.outputs.source_sha }}
         run: |
-          git push origin "HEAD:refs/heads/$FORK_BRANCH"
-          echo "published_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          # Execute the trusted fork-base publisher, never code from upstream.
+          git show "$BASE_SHA:.github/scripts/publish_validated_sync.py" > "$RUNNER_TEMP/publish_validated_sync.py"
+          published_sha="$(python3 "$RUNNER_TEMP/publish_validated_sync.py" "$BASE_SHA" "$SOURCE_SHA")"
+          echo "published_sha=$published_sha" >> "$GITHUB_OUTPUT"
 
       - name: Open conflict pull request
         if: steps.sync.outputs.conflict == 'true'
@@ -134,20 +140,13 @@ jobs:
           UPSTREAM_NAME: ${{ env.UPSTREAM_REPO }}@${{ env.UPSTREAM_BRANCH }}
         run: bash .github/scripts/sync-conflict-pr.sh
 
-      - name: Dispatch checks for default-token sync
+      - name: Dispatch checks after validated sync
         if: steps.publish.outputs.published_sha != ''
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
-        env:
-          SYNC_TOKEN_PRESENT: ${{ secrets.SYNC_TOKEN != '' }}
         with:
           github-token: ${{ github.token }}
           script: |
-            // A dedicated PAT already emits normal push events. Only compensate for
-            // GITHUB_TOKEN's suppressed push workflows when the fallback was used.
-            if (process.env.SYNC_TOKEN_PRESENT === 'true') {
-              core.info('Dedicated sync credential used; normal push triggers apply.');
-              return;
-            }
+            // The validated commit was promoted with GITHUB_TOKEN, which suppresses push triggers.
             const { execFileSync } = require('node:child_process');
             const paths = execFileSync('git', ['diff', '--name-only', '-z', 'HEAD^1', 'HEAD']).toString('utf8').split('\0').filter(Boolean);
             const workflows = ['supply-chain-audit.yml'];
