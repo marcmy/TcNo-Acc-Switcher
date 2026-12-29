@@ -142,6 +142,16 @@
   let overlayQuery = "";
   let overlayQueryDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   let debouncedOverlayQuery = "";
+  // Account slot props originate inside keyed/conditional template blocks.
+  // Declare their exact types so the TS7 transform need not infer them there.
+  interface $$Slots {
+    "account-avatar": { acc: TAccount; epoch: number; fallback: string };
+    "account-before-name": { acc: TAccount };
+    "account-after-name": { acc: TAccount };
+    "account-after-stats": { acc: TAccount };
+    "account-footer": { acc: TAccount };
+  }
+
   let avatarEpoch: Record<string, number> = currentPlatformAvatarEpochs(name);
   let rowVersions: Record<string, number> = {};
   let tagDefs: TagDefRow[] = [];

@@ -1,10 +1,10 @@
 {
   "extends": "@tsconfig/svelte/tsconfig.json",
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
   "compilerOptions": {
-    "baseUrl": ".",
     "paths": {
       "wails-shortcuts-service": [
-        "bindings/TcNo-Acc-Switcher/internal/shortcuts/service.js"
+        "./bindings/TcNo-Acc-Switcher/internal/shortcuts/service.js"
       ]
     },
     "target": "ESNext",

@@ -19,6 +19,7 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
+    "@sveltejs/ts-content-mapper": "0.2.2",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@tsconfig/svelte": "5.0.9",
     "@types/node": "26.6.12",
