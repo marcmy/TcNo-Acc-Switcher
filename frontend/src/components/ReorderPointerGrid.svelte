@@ -15,6 +15,13 @@
   } from "../lib/gridNavigation";
   import { moveFocusSpatially, type SpatialDirection } from "../lib/spatialFocus";
 
+  // Explicit legacy slot types also keep TS7's Svelte transform from
+  // inferring slot props outside the each block that owns the index.
+  interface $$Slots {
+    item: { rowId: string; index: number };
+    ghost: { rowId: string };
+  }
+
   /** Unique string ids; order is the canonical list. */
   export let items: string[] = [];
   /** When true, drag-reorder is disabled (e.g. while a tag filter is active). */
