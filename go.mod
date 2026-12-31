@@ -21,7 +21,7 @@ require (
 	github.com/syndtr/goleveldb v1.0.0
 	github.com/tc-hib/winres v0.3.1
 	github.com/tidwall/gjson v1.22.1
-	github.com/tidwall/sjson v1.2.12
+	github.com/tidwall/sjson v1.2.13
 	github.com/wailsapp/wails/v3 v3.2.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.62.0
